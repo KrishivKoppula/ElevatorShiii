@@ -1,0 +1,95 @@
+package frc.robot.subsystems;
+
+import static edu.wpi.first.units.Units.Amps;
+import static edu.wpi.first.units.Units.RotationsPerSecond;
+import static edu.wpi.first.units.Units.RotationsPerSecondPerSecond;
+import static edu.wpi.first.units.Units.Second;
+
+import com.ctre.phoenix6.configs.CurrentLimitsConfigs;
+import com.ctre.phoenix6.configs.FeedbackConfigs;
+import com.ctre.phoenix6.configs.MotionMagicConfigs;
+import com.ctre.phoenix6.configs.MotorOutputConfigs;
+import com.ctre.phoenix6.configs.Slot0Configs;
+import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.controls.MotionMagicVoltage;
+import com.ctre.phoenix6.hardware.TalonFX;
+import com.ctre.phoenix6.signals.GravityTypeValue;   // new import
+import com.ctre.phoenix6.signals.InvertedValue;
+import com.ctre.phoenix6.signals.NeutralModeValue;
+import edu.wpi.first.wpilibj2.command.Command;
+import edu.wpi.first.wpilibj2.command.SubsystemBase;
+import frc.robot.Constants.ElevatorConstants;
+import org.littletonrobotics.junction.Logger;
+
+public class Elevator extends SubsystemBase {
+
+    private final TalonFX motor = new TalonFX(ElevatorConstants.MOTOR_ID);
+    private final MotionMagicVoltage motionMagic = new MotionMagicVoltage(0);
+
+    // Target in mechanism rotations (motor rotations / gear ratio)
+    private double targetRotations = 0.0;
+
+    public Elevator() {
+        TalonFXConfiguration config = new TalonFXConfiguration();
+
+        config.MotorOutput = new MotorOutputConfigs()
+            .withInverted(InvertedValue.CounterClockwise_Positive)
+            .withNeutralMode(NeutralModeValue.Brake);   // brake so it holds against gravity
+
+        config.CurrentLimits = new CurrentLimitsConfigs()
+            .withStatorCurrentLimit(Amps.of(60))
+            .withStatorCurrentLimitEnable(true);
+
+        // Makes position/velocity readings be in mechanism rotations
+        config.Feedback = new FeedbackConfigs()
+            .withSensorToMechanismRatio(ElevatorConstants.GEAR_RATIO);
+
+        config.Slot0 = new Slot0Configs()
+            .withGravityType(GravityTypeValue.Elevator_Static)
+            .withKG(ElevatorConstants.kG)   // volts to hold the carriage up
+            .withKS(ElevatorConstants.kS)
+            .withKV(ElevatorConstants.kV)
+            .withKA(ElevatorConstants.kA)
+            .withKP(ElevatorConstants.kP)
+            .withKI(0.0)
+            .withKD(ElevatorConstants.kD);
+
+        config.MotionMagic = new MotionMagicConfigs()
+            .withMotionMagicCruiseVelocity(RotationsPerSecond.of(ElevatorConstants.CRUISE_VELOCITY))
+            .withMotionMagicAcceleration(RotationsPerSecondPerSecond.of(ElevatorConstants.ACCELERATION))
+            .withMotionMagicJerk(RotationsPerSecondPerSecond.per(Second).of(ElevatorConstants.JERK));
+
+        motor.getConfigurator().apply(config);
+        motor.setPosition(0.0);   // assumes elevator starts fully lowered
+    }
+
+    /** Move to a position (mechanism rotations). Clamped to safe limits. */
+    public void setPosition(double rotations) {
+        targetRotations = MathUtil.clamp(rotations, ElevatorConstants.MIN_POSITION, ElevatorConstants.MAX_POSITION);
+        motor.setControl(motionMagic.withPosition(targetRotations));
+    }
+
+    public double getPosition() {
+        return motor.getPosition().getValueAsDouble();
+    }
+
+    public boolean atTarget() {
+        return Math.abs(getPosition() - targetRotations) < ElevatorConstants.TOLERANCE;
+    }
+
+    /** Command that moves the elevator and finishes when it arrives. */
+    public Command goToPosition(double rotations) {
+        return runOnce(() -> setPosition(rotations))
+            .andThen(run(() -> {}).until(this::atTarget));
+    }
+
+    public Command goUp()   { return goToPosition(ElevatorConstants.MAX_POSITION); }
+    public Command goDown() { return goToPosition(ElevatorConstants.MIN_POSITION); }
+
+    @Override
+    public void periodic() {
+        Logger.recordOutput("Elevator/Position", getPosition());
+        Logger.recordOutput("Elevator/Target", targetRotations);
+        Logger.recordOutput("Elevator/AtTarget", atTarget());
+    }
+}
